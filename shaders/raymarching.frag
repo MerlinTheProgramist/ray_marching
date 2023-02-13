@@ -11,7 +11,7 @@ const float viewportHeight = 2f;
 const float viewportWidth = viewportHeight*aspectRatio;
 const float focalLength = 1f;
 
-const vec3 cameraSpaceLightPos=vec3(50,50,50);
+const vec3 sunPos = vec3(30,20,50);
 const float lightAttenuation = 0.01;
 const float lightRadious = 5f;
 const float shininessFactor = 0.8;
@@ -59,7 +59,7 @@ float sceneSDF(vec3 p)
 {
     return unionSDF(
         boxSDF(p,vec3(2),vec3(1)), 
-        sphereSDF(p, vec3(1,0,0), 1)
+        sphereSDF(p, vec3(2,0,0), 1)
     );
 }
 
@@ -98,20 +98,21 @@ float calcAttenuation(float r, float f, float d)
     return max(t,0.0);
 }
 
-// vec4 phongReflect(vec3 viewDir, vec3 point, vec4 diffuseColor, vec4 specularColor)
-// {
-//     vec3 lightDir = point - cameraSpaceLightPos;
-//     float lightDist = length(lightDir);
-//     lightDir = normalize(lightDir);
-//     float atten = 1;//calcAttenuation(lightRadious, lightAttenuation, lightDist);
-//     vec4 attenIntensity = atten*lightIntensity;
+vec4 phongReflect(vec3 point, vec4 ambientColor, vec4 diffuseColor, vec4 specularColor)
+{
+    // vec3 lightDir = point - cameraSpaceLightPos;
+    // float lightDist = length(lightDir);
+    // lightDir = normalize(lightDir);
+    // float atten = 1;//calcAttenuation(lightRadious, lightAttenuation, lightDist);
+    // vec4 attenIntensity = atten*lightIntensity;
 
     
     
-//     vec3 normal = estaminateNormal(point);
+    vec3 normal = estaminateNormal(point);
+    float diffuse = clamp(dot(normal, normalize(sunPos - point)),0,1);
 
-//     return ambient + diffuse + specular;    
-// }
+    return ambientIntensity*ambientColor + diffuse*diffuseColor;    
+}
 
 void main()
 {   
@@ -134,9 +135,7 @@ void main()
     if(st!=END)
     {
         // FragColor.x = 255;
-        //FragColor = phongReflect( normalize(cameraDir), pixelDir, vec4(1,0.6,0.3,1), specularCol);    
-        vec3 norm = estaminateNormal(point);
-        FragColor.xyz = norm;
+        FragColor = phongReflect(point, FragColor, vec4(1,0.6,0.3,1), specularCol);    
     }
     
 }

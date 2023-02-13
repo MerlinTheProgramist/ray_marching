@@ -40,6 +40,7 @@ const float cameraUnit = .1;
 void cameraMovement(Vector3& cam, Vector3& target)
 {
     Vector3 right = Vector3Normalize(Vector3CrossProduct({0,1,0},target));
+    Vector3 up = Vector3Normalize(Vector3CrossProduct(target,right)); 
     
     if(IsKeyDown(KEY_W))
         cam -= target*cameraUnit;
@@ -55,10 +56,10 @@ void cameraMovement(Vector3& cam, Vector3& target)
         cam.y-=cameraUnit;
 
     float mouseDeltaX = -GetMouseDelta().x/GetScreenWidth() * mouseRotationScale;
-    float mouseDeltaY = -GetMouseDelta().y/GetScreenHeight() * mouseRotationScale;
+    float mouseDeltaY = GetMouseDelta().y/GetScreenHeight() * mouseRotationScale;
 
-    target = Vector3RotateByAxisAngle(target, {0,1,0}, mouseDeltaX);
-    // target = Vector3RotateByAxisAngle(target, {1,0,0}, mouseDeltaY);
+    target = Vector3RotateByAxisAngle(target, up, mouseDeltaX);
+    // target = Vector3RotateByAxisAngle(target, right, mouseDeltaY);
     
     
     if(IsKeyDown(KEY_UP))
