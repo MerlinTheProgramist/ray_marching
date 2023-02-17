@@ -11,12 +11,6 @@ const float viewportHeight = 2f;
 const float viewportWidth = viewportHeight*aspectRatio;
 const float focalLength = 1f;
 
-const vec3 sunPos = vec3(30,20,50);
-const float lightAttenuation = 0.01;
-const float lightRadious = 5f;
-const float shininessFactor = 0.8;
-const vec4 ambientIntensity = vec4(vec3(0.2),1);
-const vec4 lightIntensity = vec4(vec3(.7),1);
 
 // standard
 uniform vec2 u_resolution;
@@ -40,16 +34,21 @@ mat4 viewMatrix(vec3 eye, vec3 center, vec3 up) {
 	);
 }
 
-float boxSDF(vec3 p, vec3 b, vec3 s) // point, boxPos, boxSize
+float sdBox(vec3 p, vec3 b, vec3 s) // point, boxPos, boxSize
 {
     vec3 d = abs(p)-s;
     return length(max(d,0)) + min(max(d.x, max(d.y,d.z)),0);
 }
 
-float sphereSDF(vec3 p, vec3 s, float r)
+float sdSphere(vec3 p, vec3 s, float r)
 {
     float dist = distance(p,s);
     return dist - r;
+}
+
+float sdPlane(vec3 p, vec3 n, float h)
+{
+    return dot(p, n) + h;
 }
 
 float unionSDF(float distA, float distB){return min(distA, distB);}
@@ -58,8 +57,12 @@ float diffSDF(float distA, float distB){return max(distA, distB);}
 float sceneSDF(vec3 p)
 {
     return unionSDF(
-        boxSDF(p,vec3(2),vec3(1)), 
-        sphereSDF(p, vec3(2,0,0), 1)
+        sdPlane(p, vec3(0,1,0),2),
+        //sdSphere(p, vec3(2,0,0), 1),
+        unionSDF(
+            sdSphere(p, vec3(2,0,0), 1),
+            sdBox(p,vec3(2),vec3(1)) 
+        )
     );
 }
 
@@ -98,6 +101,12 @@ float calcAttenuation(float r, float f, float d)
     return max(t,0.0);
 }
 
+const vec3 sunPos = vec3(30,20,50);
+const float lightAttenuation = 0.01;
+const float lightRadious = 5f;
+const vec4 ambientIntensity = vec4(vec3(0.2),1);
+const vec4 lightIntensity = vec4(vec3(.7),1);
+const float shininessFactor = 64; // greater -> smaller highlight
 vec4 phongReflect(vec3 point, vec4 ambientColor, vec4 diffuseColor, vec4 specularColor)
 {
     // vec3 lightDir = point - cameraSpaceLightPos;
@@ -106,12 +115,24 @@ vec4 phongReflect(vec3 point, vec4 ambientColor, vec4 diffuseColor, vec4 specula
     // float atten = 1;//calcAttenuation(lightRadious, lightAttenuation, lightDist);
     // vec4 attenIntensity = atten*lightIntensity;
 
-    
-    
-    vec3 normal = estaminateNormal(point);
+    vec3 normal = -estaminateNormal(point);
     float diffuse = clamp(dot(normal, normalize(sunPos - point)),0,1);
+    
+    vec3 point2light = normalize(sunPos - point);
 
-    return ambientIntensity*ambientColor + diffuse*diffuseColor;    
+    float specularIntensity = 0;
+    if(dot(point2light,normal)>0)
+    {
+        vec3 point2camera = normalize(viewEye - point);
+        vec3 reflection = reflect(point2light, normal);
+        // Href faster but less accurate
+        // vec3 Hreflection = (point2light+point2camera)/2.f; 
+    
+        specularIntensity = clamp(dot(point2camera, reflection), 0, 1);
+        specularIntensity = pow(specularIntensity, shininessFactor);
+    }
+    
+    return ambientIntensity*ambientColor + diffuse*diffuseColor + specularIntensity*specularColor;    
 }
 
 void main()
@@ -130,7 +151,7 @@ void main()
     vec3 point;
     float st = rayMarch(viewEye, 0.01, pixelDir, point);
     
-    FragColor = vec4(vec3(0.1), 1.0);
+    FragColor = vec4(vec3(0.1,0.9,0.7), 1.0);
     vec4 specularCol = vec4(vec3(0.25),1.0);
     if(st!=END)
     {
