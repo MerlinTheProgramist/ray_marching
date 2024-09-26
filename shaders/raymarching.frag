@@ -1,8 +1,13 @@
 #version 330
-
+/*
+Mam pomysł, jak można by było to zaprogramować (ale nie wiem czy na pewno tak to zrobili twórcy).
+Kiedyś bawiłem się trochę konceptem zwanym ray marching, gdzie geometria 3d nie jest reprezentowana przez trójkąty, a wszyskto jest opisane za pomocą funkcji matematycznych.
+Funkcjie dla każdego elementu świata można "dodawać" i "odejmować". (tak naprawdę używa się `min()` do "dodawania" objętości a `max()` do odejmowania)
+Dzięki temu można be większych kosztów dynamicznie zmieniać geometię całego otoczenia, szczególnie gdy operacje dla każdego piksela wykonuje GPU
+*/
 precision mediump float;
 
-const float EPSILON = .001;
+const float EPSILON = .0001;
 const float MAX_MARCHING_STEPS = 10000;
 const float END = 100000;
 
@@ -14,7 +19,7 @@ const float focalLength = 1f;
 
 // standard
 uniform vec2 u_resolution;
-uniform float time;
+uniform float u_time;
 // custom
 uniform vec3 viewEye;
 uniform vec3 viewCenter;
@@ -34,16 +39,16 @@ mat4 viewMatrix(vec3 eye, vec3 center, vec3 up) {
 	);
 }
 
-float sdBox(vec3 p, vec3 b, vec3 s) // point, boxPos, boxSize
+
+float sdBox(vec3 p, vec3 pos, vec3 s) // point, boxPos, boxSize
 {
-    vec3 d = abs(p)-s;
+    vec3 d = abs(p-pos)-s;
     return length(max(d,0)) + min(max(d.x, max(d.y,d.z)),0);
 }
 
-float sdSphere(vec3 p, vec3 s, float r)
+float sdSphere(vec3 p, vec3 pos, float r)
 {
-    float dist = distance(p,s);
-    return dist - r;
+    return length(p - pos) - r;
 }
 
 float sdPlane(vec3 p, vec3 n, float h)
@@ -51,19 +56,63 @@ float sdPlane(vec3 p, vec3 n, float h)
     return dot(p, n) + h;
 }
 
+float sdTorus( vec3 p, vec3 pos, vec2 t)
+{
+  p -= pos;
+  vec2 q = vec2(length(p.xz)-t.x,p.y); 
+  return length(q)-t.y;
+}
+
+float infiniteRect(vec2 p, vec2 pos, vec2 s)
+{
+    vec2 d = abs(p.xy-pos)-s;
+    return max(d.y,d.x);
+}
+// float sdNoiseSphere(vec3 p, vec3 s, float r)
+// {
+//     float displacement = sin(5*p.x+u_time) * sin(5*p.y+u_time) * sin(5*p.z+u_time);
+//     return sdSphere(p, s, r) + displacement;
+// }
+vec3 infRepeat(vec3 p, vec3 size)
+{
+    return mod(p+size, 2.0*size) - size;
+}
+
 float unionSDF(float distA, float distB){return min(distA, distB);}
 float diffSDF(float distA, float distB){return max(distA, distB);}
 
-float sceneSDF(vec3 p)
+
+float sdCross(vec3 p, float size)
 {
     return unionSDF(
-        sdPlane(p, vec3(0,1,0),2),
-        //sdSphere(p, vec3(2,0,0), 1),
+        infiniteRect(p.xy, vec2(0),vec2(size)),
         unionSDF(
-            sdSphere(p, vec3(2,0,0), 1),
-            sdBox(p,vec3(2),vec3(1)) 
+            infiniteRect(p.xz, vec2(0),vec2(size)),
+            infiniteRect(p.yz, vec2(0),vec2(size))
         )
     );
+}
+
+float mengerSponge()
+{
+    return 0;
+}
+
+float sceneSDF(vec3 p)
+{
+    float d = sdBox(p,vec3(0,0,0), vec3(3));
+    float size = 1;
+    
+    for(int i=0;i<7;i++)
+    {
+        p = infRepeat(p, vec3(size*3));
+        d = diffSDF(d, -sdCross(p, size));
+        
+        size /=3;
+    }
+    
+    return d;
+    
 }
 
 float rayMarch(vec3 eye, float start, vec3 viewRayDirection, out vec3 point)
@@ -84,6 +133,40 @@ float rayMarch(vec3 eye, float start, vec3 viewRayDirection, out vec3 point)
     return END;
 }
 
+float getAO(vec3 pos, vec3 norm) {
+    float AO_SAMPLES = 10.0;
+    float AO_FACTOR = 1.0;
+    float result = 1.0;
+    float s = -AO_SAMPLES;
+    float unit = 1.0 / AO_SAMPLES;
+    for (float i = unit; i < 1.0; i += unit) {
+        result -= pow(1.6, i * s) * (i - sceneSDF(pos + i * norm)*.9);
+    }
+    return result * AO_FACTOR;
+}
+
+
+float softShadow(vec3 ro, vec3 dr, float mint, float maxt,float k)
+{
+    float res = 1.0;
+    float t = mint;
+    float ph = 1e10;
+    for(int i=0;i<32;i++)
+    {
+        float h = sceneSDF(ro+dr*t);
+        
+        float y = (i==0)?0.0 : h*h/(2.0*ph);
+        float d = sqrt(h*h-y*y);
+        res = min(res, k*d/max(0.0, t-y));
+        ph = h;
+        t += h;
+        
+        if(res<EPSILON || t>maxt) break;
+    }
+    res = clamp(res, 0.0, 1.0);
+    return res*res*(3.0-2.0*res);
+}
+
 vec3 estaminateNormal(vec3 p)
 {
     return normalize(vec3(
@@ -101,30 +184,29 @@ float calcAttenuation(float r, float f, float d)
     return max(t,0.0);
 }
 
-const vec3 sunPos = vec3(30,20,50);
+const vec3 sunPos = vec3(10);
 const float lightAttenuation = 0.01;
 const float lightRadious = 5f;
-const vec4 ambientIntensity = vec4(vec3(0.2),1);
-const vec4 lightIntensity = vec4(vec3(.7),1);
+const float ambientIntensity = .15;
+const vec3 lightIntensity = vec3(.7);
 const float shininessFactor = 64; // greater -> smaller highlight
-vec4 phongReflect(vec3 point, vec4 ambientColor, vec4 diffuseColor, vec4 specularColor)
+vec3 phongReflect(vec3 point, vec3 ambientColor, vec3 diffuseColor, vec3 specularColor)
 {
-    // vec3 lightDir = point - cameraSpaceLightPos;
-    // float lightDist = length(lightDir);
-    // lightDir = normalize(lightDir);
-    // float atten = 1;//calcAttenuation(lightRadious, lightAttenuation, lightDist);
-    // vec4 attenIntensity = atten*lightIntensity;
-
     vec3 normal = -estaminateNormal(point);
-    float diffuse = clamp(dot(normal, normalize(sunPos - point)),0,1);
-    
     vec3 point2light = normalize(sunPos - point);
+    
+    
+    float lightDist = distance(point, sunPos);
+    vec3 lightDir = -point2light;//vec3(1,0,0); 
+    
+    float shadowed = softShadow(sunPos, lightDir, EPSILON*1.1, 1, 32);
+    float diffuse = clamp(dot(normal, lightDir),0.0,1.0) * shadowed;
 
     float specularIntensity = 0;
     if(dot(point2light,normal)>0)
     {
         vec3 point2camera = normalize(viewEye - point);
-        vec3 reflection = reflect(point2light, normal);
+        vec3 reflection = reflect(point2light, normal) * getAO(point, normal);
         // Href faster but less accurate
         // vec3 Hreflection = (point2light+point2camera)/2.f; 
     
@@ -132,7 +214,8 @@ vec4 phongReflect(vec3 point, vec4 ambientColor, vec4 diffuseColor, vec4 specula
         specularIntensity = pow(specularIntensity, shininessFactor);
     }
     
-    return ambientIntensity*ambientColor + diffuse*diffuseColor + specularIntensity*specularColor;    
+    
+    return (ambientIntensity*ambientColor + diffuse*diffuseColor + specularIntensity*specularColor);    
 }
 
 void main()
@@ -151,12 +234,13 @@ void main()
     vec3 point;
     float st = rayMarch(viewEye, 0.01, pixelDir, point);
     
-    FragColor = vec4(vec3(0.1,0.9,0.7), 1.0);
-    vec4 specularCol = vec4(vec3(0.25),1.0);
+    FragColor = vec4(vec3(0.66,0.78,0.96), 1.0);
+    vec3 specularCol = vec3(0.75);
     if(st!=END)
     {
         // FragColor.x = 255;
-        FragColor = phongReflect(point, FragColor, vec4(1,0.6,0.3,1), specularCol);    
+        FragColor.xyz = phongReflect(point, FragColor.xyz, vec3(1,0.6,0.3), specularCol);    
+        // FragColor = vec4(estaminateNormal(point),1.0);
     }
     
 }

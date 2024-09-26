@@ -13,12 +13,15 @@
 *   Copyright (c) 2018-2023 Ramon Santamaria (@raysan5)
 *
 ********************************************************************************************/
-#include <cmath>
-#define CAMERA_IMPLEMENTATION
+#include "octree.h"
+#include "voxel.h"
 
+#include <cmath>
 #include <raylib.h>
 #include <raymath.h>
+// #include <raylib-cpp/include/raylib.hpp>
 
+#define CAMERA_IMPLEMENTATION
 
 #if defined(PLATFORM_DESKTOP)
     #define GLSL_VERSION            330
@@ -35,41 +38,35 @@ const int screenWidth = 2560;
 const int screenHeight = 1440;
 
 const float mouseRotationScale = PI * 0.9;
-const float cameraUnit = .1;
+float cameraUnit = .1;
 
-void cameraMovement(Vector3& cam, Vector3& target)
+void cameraMovement(Vector3& pos, Vector3& dir)
 {
-    Vector3 right = Vector3Normalize(Vector3CrossProduct({0,1,0},target));
-    Vector3 up = Vector3Normalize(Vector3CrossProduct(target,right)); 
+    Vector3 right = Vector3Normalize(Vector3CrossProduct({0,1,0},dir));
+    Vector3 up = Vector3Normalize(Vector3CrossProduct(dir,right)); 
+
+    float cameraSpeed = 0.01;
+    if(IsKeyDown(KEY_LEFT_SHIFT))
+        cameraSpeed = 0.1;
     
     if(IsKeyDown(KEY_W))
-        cam -= target*cameraUnit;
+        pos -= dir*cameraSpeed;
     if(IsKeyDown(KEY_S))
-        cam += target*cameraUnit;
+        pos += dir*cameraSpeed;
     if(IsKeyDown(KEY_A))
-        cam -= right*cameraUnit;
+        pos -= right*cameraSpeed;
     if(IsKeyDown(KEY_D))
-        cam += right*cameraUnit;
+        pos += right*cameraSpeed;
     if(IsKeyDown(KEY_Q))
-        cam.y+=cameraUnit;
+        pos.y += cameraSpeed;
     if(IsKeyDown(KEY_E))
-        cam.y-=cameraUnit;
+        pos.y -= cameraSpeed;
 
     float mouseDeltaX = -GetMouseDelta().x/GetScreenWidth() * mouseRotationScale;
     float mouseDeltaY = GetMouseDelta().y/GetScreenHeight() * mouseRotationScale;
 
-    target = Vector3RotateByAxisAngle(target, up, mouseDeltaX);
-    // target = Vector3RotateByAxisAngle(target, right, mouseDeltaY);
-    
-    
-    if(IsKeyDown(KEY_UP))
-        target.x+=cameraUnit;
-    if(IsKeyDown(KEY_DOWN))
-        target.x-=cameraUnit;
-    if(IsKeyDown(KEY_LEFT))
-        target.z-=cameraUnit;
-    if(IsKeyDown(KEY_RIGHT))
-        target.z+=cameraUnit;
+    dir = Vector3RotateByAxisAngle(dir, up, mouseDeltaX);
+    // target = Vector3RotateByAxisAngle(target, right, mouseDeltaY);    
 }
 
 //------------------------------------------------------------------------------------
@@ -92,7 +89,7 @@ int main(void)
     Vector3 cameraVec = {0,0,1};
     Vector3 cameraDir = {0,0,0};
 
-    SetCameraMode(camera, CAMERA_FREE);                 // Set camera mode
+    // UpdateCamera(&camera, CAMERA_FREE);                 // Set camera mode
     DisableCursor();
 
     // Load raymarching shader
@@ -102,7 +99,7 @@ int main(void)
     // Get shader locations for required uniforms
     int viewEyeLoc = GetShaderLocation(shader, "viewEye");
     int viewCenterLoc = GetShaderLocation(shader, "viewCenter");
-    int runTimeLoc = GetShaderLocation(shader, "runTime");
+    int runTimeLoc = GetShaderLocation(shader, "u_time");
     int resolutionLoc = GetShaderLocation(shader, "u_resolution");
 
     float resolution[2] = { (float)screenWidth, (float)screenHeight };
@@ -119,7 +116,7 @@ int main(void)
         // Update
         //---------------------------------------------------------------------------------
         cameraMovement(cameraVec, camera.target);
-        UpdateCamera(&camera);
+        // UpdateCamera(&camera);
 
         float cameraPos[3] = { cameraVec.x, cameraVec.y, cameraVec.z };
         float cameraTarget[3] = { camera.target.x+cameraVec.x, camera.target.y+cameraVec.y, camera.target.z+cameraVec.z};
@@ -133,6 +130,7 @@ int main(void)
         SetShaderValue(shader, viewEyeLoc, cameraPos, SHADER_UNIFORM_VEC3);
         SetShaderValue(shader, viewCenterLoc, cameraTarget, SHADER_UNIFORM_VEC3);
         SetShaderValue(shader, runTimeLoc, &runTime, SHADER_UNIFORM_FLOAT);
+        // SetShaderValue(shader, runTimeLoc, {}, 3)
 
         // Check if screen is resized
         if (IsWindowResized())
